@@ -104,6 +104,19 @@ def claude_execute(client:Anthropic, api_name: str, user_message:str, prefill: l
         for text in stream.text_stream:
             print(text, end="", flush=True)
 
+        # collect the complete response once streaming has finished
+        final_message = stream.get_final_message()
+
+    print()
+
+    # append the assistant's reply so the next turn has the full history
+    response_text = "".join(block.text for block in final_message.content if block.type == "text")
+    if response_text:
+        add_assistant_message(conversation, response_text)
+
+    # return conversation
+    return conversation
+
 # method to generate datasets
 def generate_dataset(client: Anthropic, model: str, prompt: str = None):
 
@@ -135,14 +148,15 @@ def generate_dataset(client: Anthropic, model: str, prompt: str = None):
 
     '''
 
-    # nest messages into a list
-    messages = []
-    
-    # execute the conversation using claude client
-    conversation = claude_execute(client, messages, prompt, model, prefill = ["```json"])
+    # one-off request, kept separate from the interactive conversation history
+    response = client.messages.create(
+        model=model,
+        max_tokens=1024,
+        messages=[{"role": "user", "content": prompt}],
+    )
 
-    # extract assistant response text from last message
-    response_text = conversation[-1]["content"]
+    # extract assistant response text
+    response_text = response.content[0].text
 
     # strip markdown code fences if present
     response_text = response_text.strip()
