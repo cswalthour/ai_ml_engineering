@@ -4,7 +4,7 @@
 .env
 
 # virtual environment
-.venv310
+.venv*
 
 # python artifacts
 __pycache__/

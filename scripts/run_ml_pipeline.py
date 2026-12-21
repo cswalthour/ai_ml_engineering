@@ -3,7 +3,7 @@ from snowflake.snowpark import session
 from pathlib import Path
 
 # import custom modules
-from src.utils.sp_methods import create_snowflake_session, run_sql_script
+from utils.sp_methods import create_snowflake_session, run_sql_script
 
 # import dotenv
 from dotenv import load_dotenv

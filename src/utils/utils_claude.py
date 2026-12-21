@@ -8,8 +8,6 @@ from .claude_skills.persona_detect import (
     detect_persona, build_system_parameter,
     detect_temperature, detect_stop_seq)
 
-DEFAULT_ANTHROPIC_MODEL = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-5")
-
 # method for user add message to the conversation
 def add_message(conversation, message):
     conversation.append({"role": "user", "content": message})
@@ -34,7 +32,7 @@ def add_assistant_message(conversation, message, \
 
 # method to execute the conversation
 def claude_execute(client:Anthropic, conversation:list, user_message:str,\
-    prefill: list[str] | None = None):
+    model: str, prefill: list[str] | None = None):
 
     # detect temperature and persona before storing message so cleaned text is saved
     temp_detect = detect_temperature(user_message)
@@ -58,7 +56,7 @@ def claude_execute(client:Anthropic, conversation:list, user_message:str,\
 
     # client params
     client_params = {
-        "model": DEFAULT_ANTHROPIC_MODEL,
+        "model": model,
         "max_tokens": 1024,
         "messages": conversation,
     }
@@ -107,7 +105,7 @@ def claude_execute(client:Anthropic, conversation:list, user_message:str,\
     return conversation
 
 # method to generate datasets
-def generate_dataset(client: Anthropic, prompt: str = None):
+def generate_dataset(client: Anthropic, model: str, prompt: str = None):
 
     # import json
     import json
@@ -141,7 +139,7 @@ def generate_dataset(client: Anthropic, prompt: str = None):
     messages = []
     
     # execute the conversation using claude client
-    conversation = claude_execute(client, messages, prompt, prefill = ["```json"])
+    conversation = claude_execute(client, messages, prompt, model, prefill = ["```json"])
 
     # extract assistant response text from last message
     response_text = conversation[-1]["content"]
