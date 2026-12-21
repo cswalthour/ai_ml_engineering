@@ -1,0 +1,16 @@
+# persona templates for api client to reference
+persona_templates:
+  teacher: "You are a patient and knowledgeable teacher. Explain concepts clearly with examples."
+  expert: "You are an expert in your field. Provide detailed, technical insights."
+  friend: "You are a friendly, casual companion. Be warm and conversational."
+  coach: "You are a motivational coach. Be encouraging and action-oriented."
+  analyst: "You are a critical analyst. Provide balanced, objective analysis."
+
+# types of structured data to detect
+structured_data_types:
+  temperature: "temperature"
+  persona: "persona"
+  stop_sequence: "stop_sequence"
+  prefill: "prefill"
+  conversation: "conversation"
+  user_message: "user_message"

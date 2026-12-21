@@ -3,10 +3,22 @@ from argparse import OPTIONAL
 import os
 from anthropic import Anthropic
 
+# load custom modules
+from pathlib import Path
+from config import load_config_section, get_api
+
+# define path to api config
+API_CONFIG_PATH = str(Path(__file__).resolve().parents[1] / "config" / "api_config.yml")
+
+# define structured data config path
+STRUCTURED_DATA_CONFIG_PATH = str(Path(__file__).resolve().parents[1] / "config" / "str_data.yml")
+
 # import custom modules
-from .claude_skills.persona_detect import (
-    detect_persona, build_system_parameter,
+from utils.claude_skills.str_data import (detect_persona, build_system_parameter,\
     detect_temperature, detect_stop_seq)
+
+# conversation history by api name, kept for the life of the process
+CONVERSATIONS: dict[str, list] = {}
 
 # method for user add message to the conversation
 def add_message(conversation, message):
@@ -31,78 +43,66 @@ def add_assistant_message(conversation, message, \
     return conversation
 
 # method to execute the conversation
-def claude_execute(client:Anthropic, conversation:list, user_message:str,\
-    model: str, prefill: list[str] | None = None):
+def claude_execute(client:Anthropic, api_name: str, user_message:str, prefill: list[str] | None = None):
 
-    # detect temperature and persona before storing message so cleaned text is saved
-    temp_detect = detect_temperature(user_message)
-    if temp_detect["has_temperature"]:
-        user_message = temp_detect["cleaned_message"]
+    # load api config
+    api_config = get_api(API_CONFIG_PATH, api_name)
+    
+    # load api config to review
+    str_data_elements = load_config_section(STRUCTURED_DATA_CONFIG_PATH, "structured_data_types")
 
-    persona_detect = detect_persona(user_message)
-    if persona_detect["has_persona"]:
-        user_message = persona_detect["cleaned_message"]
+    # conversation history persists across calls for the same api
+    conversation = CONVERSATIONS.setdefault(api_name, [])
 
-    # detect if stop sequences used
-    stop_detect = detect_stop_seq(user_message)
-    if stop_detect["has_stop_seq"]:
-        user_message = stop_detect["cleaned_message"]
+    # define additional params to be added to client params
+    additional_params = {}
+
+    # message text with any detected instructions (temperature, persona, stop seq) stripped out
+    cleaned_message = user_message
+
+    # iterate through structured data elements
+    for element in str_data_elements:
+
+        # check if temperature is detected
+        if element == "temperature":
+            temp_detect = detect_temperature(cleaned_message)
+            if temp_detect["has_temperature"]:
+                cleaned_message = temp_detect["cleaned_message"]
+                additional_params["temperature"] = temp_detect["temperature"]
+
+        # check if persona is detected
+        if element == "persona":
+            persona_detect = detect_persona(cleaned_message)
+            if persona_detect["has_persona"]:
+                cleaned_message = persona_detect["cleaned_message"]
+
+        # check if stop sequence is detected
+        if element == "stop_sequence":
+            stop_detect = detect_stop_seq(cleaned_message)
+            if stop_detect["has_stop_seq"]:
+                cleaned_message = stop_detect["cleaned_message"]
+                additional_params["stop_sequences"] = stop_detect["stop_sequences"]
 
     # add cleaned user message to the conversation
-    add_message(conversation, user_message)
+    add_message(conversation, cleaned_message)
 
-    # build system parameter
-    system_parameter = build_system_parameter(persona_detect)
-
-    # client params
-    client_params = {
-        "model": model,
-        "max_tokens": 1024,
-        "messages": conversation,
-    }
+    # build system parameter from the persona (if any)
+    system_parameter = build_system_parameter(detect_persona(user_message))
 
     # check if system parameter is not empty
     if system_parameter:
 
         # extract system prompt text from system parameter
-        system_prompt_text = system_parameter[0]["text"]
+        additional_params["system"] = system_parameter[0]["text"]
 
-        # add system prompt text to client params
-        client_params["system"] = system_prompt_text
-
-    # check if temperature is detected
-    if temp_detect["has_temperature"]:
-        # add temperature to client params
-        client_params["temperature"] = temp_detect["temperature"]
-
-    # if stop seq words used, then add to client_parms
-    if stop_detect["has_stop_seq"]:
-        # add stop_seq to client params
-        client_params["stop_sequences"] = stop_detect["stop_sequences"]
-
-    # execute the conversation using claude client
-    # response = client.messages.create(**client_params)
-
-    # stream the response
-    with client.messages.stream(**client_params) as stream:
+    # stream the response with the claude client and parmas 
+    # parmas include model, max_tokens, and conversation history
+    # messages include cleaned user message and system parameter (if any)
+    with client.messages.stream(**additional_params, model=api_config["model"],
+        max_tokens=api_config["max_tokens"], messages=conversation) as stream:
+        # stream the response
         for text in stream.text_stream:
             print(text, end="", flush=True)
-
-        final_message = stream.get_final_message()
-
-    print()
-    
-    # check if final message is not empty
-    if final_message:
-        
-        # extract response text from final message
-        response_text = final_message.content[0].text
-
-        # add assistant message to the conversation
-        add_assistant_message(conversation, response_text, prefill=prefill)
-
-    # return conversation
-    return conversation
 
 # method to generate datasets
 def generate_dataset(client: Anthropic, model: str, prompt: str = None):

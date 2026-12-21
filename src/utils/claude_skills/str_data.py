@@ -1,14 +1,22 @@
+# load third party libraries
+import re
+
+# load custom modules
+from config import load_persona_templates
+
+# load structured data config path
+STRUCTURED_DATA_CONFIG_PATH = "config/str_data.yml"
+
 ## 1. **Message Reception & Parsing**
 def process_user_message(user_message: str):
     """Initial message intake"""
     # Normalize the message
     message = user_message.strip()
-    
+
+    # return normalized message
     return message
 
 ## 2. **Persona Detection**
-import re
-
 def detect_persona(message: str) -> dict:
     """
     Detect if a persona is specified in the message
@@ -47,24 +55,20 @@ def detect_persona(message: str) -> dict:
         'cleaned_message': message
     }
 
-## 3. **Persona Template Mapping**
-PERSONA_TEMPLATES = {
-    'teacher': "You are a patient and knowledgeable teacher. Explain concepts clearly with examples.",
-    'expert': "You are an expert in your field. Provide detailed, technical insights.",
-    'friend': "You are a friendly, casual companion. Be warm and conversational.",
-    'coach': "You are a motivational coach. Be encouraging and action-oriented.",
-    'analyst': "You are a critical analyst. Provide balanced, objective analysis.",
-    # Add more predefined personas
-}
-
+# method to map persona to system prompt
 def map_persona_to_system_prompt(persona_type: str) -> str:
     """
-    Convert detected persona into system prompt
+    Map detected persona to system prompt
     """
+
+    # convert persona type to lowercase
     persona_lower = persona_type.lower()
+
+    # load persona templates from persona.yml file into a dictionary
+    persona_templates = load_persona_templates(STRUCTURED_DATA_CONFIG_PATH, "persona_templates")
     
     # Check for predefined templates
-    for key, template in PERSONA_TEMPLATES.items():
+    for key, template in persona_templates.items():
         if key in persona_lower:
             return template
     
@@ -77,6 +81,7 @@ TEMPERATURE_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+# temperature detection
 def detect_temperature(message: str) -> dict:
     """
     Detect if a temperature value is specified in the message.

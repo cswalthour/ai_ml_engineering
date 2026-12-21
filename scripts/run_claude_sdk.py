@@ -3,13 +3,14 @@ import os
 import sys
 from dotenv import load_dotenv
 from anthropic import Anthropic
+import argparse
 
 # load environment variables
 load_dotenv()
 
 # load custom modules from src directory
-from config import get_api_key, load_api_config
-from utils.utils_claude import claude_execute, generate_dataset
+from config import get_api
+from utils.claude import claude_execute, generate_dataset
 
 # define api config path
 API_CONFIG_YML_PATH = "src/config/api_config.yml"
@@ -18,19 +19,18 @@ API_CONFIG_YML_PATH = "src/config/api_config.yml"
 EXIT_COMMANDS = frozenset({"exit", "quit", "q"})
 
 # main function
-def main() -> None:
+def main(api_name: str) -> None:
 
     # load model from api config (source of truth)
-    model = load_api_config(API_CONFIG_YML_PATH, "claude")["model"]
+    api_components = get_api(API_CONFIG_YML_PATH, api_name)
+
+    # parameters for claude client
+    claude_params = {
+        "api_key": api_components["key"]
+    }
 
     # create claude client
-    claude_client = Anthropic(api_key=get_api_key(API_CONFIG_YML_PATH, "claude"))
-
-    # initialize conversation
-    conversation: list = []
-
-    print(f"Model: {model}")
-    print("Interactive Claude (Anthropic API). Type a message; use exit, quit, or q to stop.\n")
+    claude_client = Anthropic(**claude_params)
 
     while True:
         try:
@@ -48,13 +48,19 @@ def main() -> None:
 
         # generate dataset if command is given
         if "generate dataset" in user_message.lower():
-            generate_dataset(claude_client, model)
+            generate_dataset(claude_client, api_components["model"])
             continue
 
         print("Claude:")
-        conversation = claude_execute(claude_client, conversation, user_message, model)
+        claude_execute(claude_client, api_name, user_message)
         print()
 
+# method to permit args to be passed to the script
+def parse_args() -> str:
+    parser = argparse.ArgumentParser(description="Run Claude SDK")
+    parser.add_argument("--api_name", type=str, choices=["claude"], default="claude", help="The name of the API to run")
+    return parser.parse_args()
 
 if __name__ == "__main__":
-    main()
+    args = parse_args()
+    main(args.api_name)
