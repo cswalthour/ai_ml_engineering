@@ -4,7 +4,7 @@ api_config:
     url: https://api.anthropic.com/v1
     key: claude_api_key
     model: claude-sonnet-5-5
-    temperature: 0.5
+    temperature: null  # claude-sonnet-5-5 rejects temperature ("deprecated for this model"); set a number only for models that accept it
     max_tokens: 1000
     stop_sequences: []
     prefill: []

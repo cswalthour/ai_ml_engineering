@@ -1,5 +1,10 @@
+# libraries supporting env setup
 import yaml
 import os
+from dotenv import load_dotenv
+
+# load environment variables
+load_dotenv()
 
 # method to load config from api_config.yml file
 def load_api_config(api_config_path: str, api_name: str):

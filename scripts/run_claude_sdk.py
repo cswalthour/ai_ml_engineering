@@ -1,12 +1,8 @@
 # libraries supporting env setup
 import os
 import sys
-from dotenv import load_dotenv
 from anthropic import Anthropic
 import argparse
-
-# load environment variables
-load_dotenv()
 
 # load custom modules from src directory
 from config import get_api
@@ -45,11 +41,6 @@ def main(api_name: str) -> None:
         if user_message.lower() in EXIT_COMMANDS:
             print("Bye.")
             break
-
-        # generate dataset if command is given
-        if "generate dataset" in user_message.lower():
-            generate_dataset(claude_client, api_components["model"])
-            continue
 
         print("Claude:")
         claude_execute(claude_client, api_name, user_message)
