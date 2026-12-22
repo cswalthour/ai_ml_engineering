@@ -60,12 +60,16 @@ def generate_dataset(client: Anthropic, api_name: str, path: Path = DATASET_PATH
     # parse the reply; raises if the model did not return valid json
     dataset = json.loads(response)
 
+    # ensure the dataset is a list of dicts
+    if not isinstance(dataset, list) or not all(isinstance(d, dict) for d in dataset):
+        raise ValueError("Dataset is not a list of dicts")
+
     # make directory if it doesn't exist and write the dataset
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, 'w') as f:
         json.dump(dataset, f, indent=4)
 
-    return dataset
+    return print(f"Dataset generated and saved to {path}")
 
 # method to invoke client
 def invoke_client(client: Anthropic, api_name: str, user_message: str,\
@@ -149,12 +153,9 @@ def run_test_case(client: Anthropic, api_name: str, test_case: dict | None = Non
 def run_eval(client: Anthropic, api_name: str, dataset: str, user_message: str | None = None):
     """Loads the dataset and calls run_test_case with each case"""
 
-    # load the dataset
+    # load the dataset 
     with open(dataset, 'r') as f:
         dataset = json.load(f)
 
-    # place dataset in an indexable format
-    test_case = {'task': dataset}   
-
-    # run the evaluation
-    return run_test_case(client, api_name, test_case, user_message)
+    # run the evaluation for each test case
+    return [run_test_case(client, api_name, test_case, user_message) for test_case in dataset]

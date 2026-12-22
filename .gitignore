@@ -19,3 +19,6 @@ datasets/
 
 # generated/pulled site assets
 site/
+
+# ignore generated dataset
+src/data/*

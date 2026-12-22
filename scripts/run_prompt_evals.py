@@ -34,17 +34,17 @@ def run_prompt_evals(api_name: str, prompt: str | None = None):
 
     while True:
         try:
-            user_message = input("You: ").strip()
+            raw = input("You (Enter = use dataset prompt): ").strip()
         except (EOFError, KeyboardInterrupt):
             print("\nBye.")
             sys.exit(0)
 
-        if not user_message:
-            continue
-
-        if user_message.lower() in EXIT_COMMANDS:
+        if raw.lower() in EXIT_COMMANDS:
             print("Bye.")
             break
+
+        # empty input -> None, so each test case builds its prompt from its task
+        user_message = raw or None
 
         print("Claude:")
 
