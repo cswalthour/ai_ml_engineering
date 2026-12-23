@@ -11,6 +11,9 @@ from utils.claude_skills.str_data import detect_persona, build_system_parameter
 # define path to api config
 API_CONFIG_PATH = str(Path(__file__).resolve().parents[1] / "config" / "api_config.yml")
 
+# max attempts per test case before it is left ungraded
+MAX_ATTEMPTS = 3
+
 # path to the generated dataset (src/data/dataset.json)
 DATASET_PATH = Path(__file__).resolve().parents[1] / "data" / "dataset.json"
 
@@ -148,7 +151,7 @@ def run_test_case(client: Anthropic, api_name: str, test_case: dict | None = Non
     return {
         "output": output,
         "test_case": test_case,
-        "score": output_graded["score"],
+        "score": int(output_graded["score"]),
         "strengths": output_graded["strengths"],
         "weaknesses": output_graded["weaknesses"],
         "reasoning": output_graded["reasoning"],
@@ -172,7 +175,20 @@ def grade_output(client: Anthropic, api_name: str, test_case: dict | None = None
     """
 
     # invoke the client to grade the output
-    return invoke_client(client, api_name, eval_prompt, detect_persona_in_message=False)
+    reply = invoke_client(client, api_name, eval_prompt, detect_persona_in_message=False)
+
+    # parse the reply into a dict; take the outermost {...} so code fences or extra text are ignored
+    start, end = reply.find("{"), reply.rfind("}")
+    if start == -1 or end <= start:
+        raise ValueError(f"Grader reply did not contain a JSON object: {reply[:200]!r}")
+    graded = json.loads(reply[start:end + 1])
+
+    # make sure the fields run_test_case reads are present
+    missing = {"score", "strengths", "weaknesses", "reasoning"} - graded.keys()
+    if missing:
+        raise ValueError(f"Grader reply is missing fields: {sorted(missing)}")
+
+    return graded
 
 # method to run evaluation
 def run_eval(client: Anthropic, api_name: str, dataset: str, user_message: str | None = None):
@@ -182,21 +198,37 @@ def run_eval(client: Anthropic, api_name: str, dataset: str, user_message: str |
     with open(dataset, 'r') as f:
         dataset = json.load(f)
 
-    # while loop to run the evaluation for each test case
-    while True:
+    results = []
 
-        # run the evaluation for each test case that will store in results
-        results = [run_test_case(client, api_name, test_case, user_message) for test_case in dataset]
+    # run each test case, retrying a case (not the whole set) if its grade is unusable
+    for test_case in dataset:
+        result = None
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            try:
+                result = run_test_case(client, api_name, test_case, user_message)
+            except ValueError as e:
+                # grader reply was not valid json or was missing fields
+                print(f"\nAttempt {attempt}/{MAX_ATTEMPTS} failed to grade: {e}")
+                continue
 
-        # check if the results are all valid (score is not None and score is greater than 0 and less than or equal to 10)
-        if all(result["score"] is not None and result["score"] > 0 and result["score"] <= 10 for result in results):
-            break
+            # accept the grade only if the score is within 1-10
+            if result["score"] is not None and 0 < result["score"] <= 10:
+                break
+            print(f"\nAttempt {attempt}/{MAX_ATTEMPTS} gave an invalid score: {result['score']}")
+            result = None
 
-    # define the average score
-    average_score = sum(result["score"] for result in results) / len(results)
+        # record the case; an ungraded case keeps score None and is excluded from the average
+        if result is None:
+            print(f"\nGiving up on test case after {MAX_ATTEMPTS} attempts: {test_case['task'][:60]}")
+            result = {"output": None, "test_case": test_case, "score": None}
+        results.append(result)
+
+    # define the average score over graded cases
+    scores = [r["score"] for r in results if r["score"] is not None]
+    average_score = sum(scores) / len(scores) if scores else None
 
     # print the average score
-    print(f"Average score: {average_score}")
+    print(f"\nAverage score: {average_score} ({len(scores)}/{len(results)} cases graded)")
 
     # return the results
     return results
