@@ -2,6 +2,11 @@
 from anthropic import Anthropic
 import json
 from pathlib import Path
+import ast
+import re
+import subprocess
+import sys
+import tempfile
 
 # import custom modules
 from utils.claude import add_message, add_assistant_message
@@ -14,17 +19,58 @@ API_CONFIG_PATH = str(Path(__file__).resolve().parents[1] / "config" / "api_conf
 # max attempts per test case before it is left ungraded
 MAX_ATTEMPTS = 3
 
+# seconds a solution may run while its test cases execute
+TEST_TIMEOUT_SECONDS = 5
+
 # path to the generated dataset (src/data/dataset.json)
 DATASET_PATH = Path(__file__).resolve().parents[1] / "data" / "dataset.json"
 
-# method to check whether a usable dataset (a list of dicts) already exists
+# formats a test case's answer can be written in
+ALLOWED_FORMATS = {"python", "json", "regex"}
+
+# method to check that one entry has valid test cases for its format
+def entry_tests_are_valid(d: dict) -> bool:
+    tests = d.get("tests")
+
+    # python: needs the function name to call and cases of {"args": [...], "expected": value}
+    if d["format"] == "python":
+        return (
+            isinstance(d.get("function"), str) and d["function"].isidentifier()
+            and isinstance(tests, list) and len(tests) > 0
+            and all(isinstance(t, dict) and isinstance(t.get("args"), list) and "expected" in t for t in tests)
+        )
+
+    # regex: cases of {"input": "text", "match": true/false}, checked with a full match
+    if d["format"] == "regex":
+        return (
+            isinstance(tests, list) and len(tests) > 0
+            and all(isinstance(t, dict) and isinstance(t.get("input"), str) and isinstance(t.get("match"), bool) for t in tests)
+        )
+
+    # json: no executable test cases; graded on syntax and by the model
+    return True
+
+# method to check that every dataset entry has a task, a valid format and valid test cases
+def entries_are_valid(data) -> bool:
+    return (
+        isinstance(data, list) and len(data) > 0
+        and all(
+            isinstance(d, dict)
+            and isinstance(d.get("task"), str)
+            and d.get("format") in ALLOWED_FORMATS
+            and entry_tests_are_valid(d)
+            for d in data
+        )
+    )
+
+# method to check whether a usable dataset already exists
 def dataset_is_valid(path: Path = DATASET_PATH) -> bool:
     try:
         with open(path, 'r') as f:
             data = json.load(f)
     except (FileNotFoundError, json.JSONDecodeError):
         return False
-    return isinstance(data, list) and len(data) > 0 and all(isinstance(d, dict) for d in data)
+    return entries_are_valid(data)
 
 # method to generate a dataset of prompt evals by asking the model for it
 def generate_dataset(client: Anthropic, api_name: str, path: Path = DATASET_PATH):
@@ -37,11 +83,38 @@ def generate_dataset(client: Anthropic, api_name: str, path: Path = DATASET_PATH
     ```json
     [
         {
-            "task": "Description of task"
+            "task": "Write a Python function that returns True if a string is a valid AWS IAM username (1-64 characters of letters, digits and _+=,.@-), otherwise False",
+            "format": "python",
+            "function": "is_valid_iam_username",
+            "tests": [
+                {"args": ["alice_01"], "expected": true},
+                {"args": [""], "expected": false},
+                {"args": ["bad name"], "expected": false}
+            ]
+        },
+        {
+            "task": "Write a regex that matches a valid AWS account ID, which is exactly 12 digits",
+            "format": "regex",
+            "tests": [
+                {"input": "123456789012", "match": true},
+                {"input": "12345678901", "match": false},
+                {"input": "12345678901a", "match": false}
+            ]
+        },
+        {
+            "task": "Create an IAM policy JSON document that grants s3:GetObject on all objects in a bucket named 'logs'",
+            "format": "json"
         },
         ...additional
     ]
     ```
+
+    * Every object must have "task" and "format". "format" must be one of "python", "json" or "regex", matching the kind of answer the task requires.
+    * "python" objects must also have "function" (the exact function name the solution must use) and "tests": a list of {"args": [...], "expected": value} cases, using only JSON values.
+    * "regex" objects must also have "tests": a list of {"input": "text", "match": true or false} cases. A regex must match the entire input.
+    * "json" objects have no "tests".
+    * Include at least 4 tests per python or regex object, with both passing and failing inputs.
+    * Tests must follow directly from the task wording. Do not test behavior the task does not state.
 
     * Focus on tasks that can be solved by writing a single Python function, a single JSON object, or a single regex
     * Focus on tasks that do not require writing much code
@@ -63,16 +136,16 @@ def generate_dataset(client: Anthropic, api_name: str, path: Path = DATASET_PATH
     # parse the reply; raises if the model did not return valid json
     dataset = json.loads(response)
 
-    # ensure the dataset is a list of dicts
-    if not isinstance(dataset, list) or not all(isinstance(d, dict) for d in dataset):
-        raise ValueError("Dataset is not a list of dicts")
+    # ensure every entry has a task and a valid format
+    if not entries_are_valid(dataset):
+        raise ValueError(f"Dataset entries need a 'task' and a 'format' in {sorted(ALLOWED_FORMATS)}: {dataset}")
 
     # make directory if it doesn't exist and write the dataset
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, 'w') as f:
         json.dump(dataset, f, indent=4)
 
-    return print(f"Dataset generated and saved to {path}")
+    return print(f"Dataset generated and saved to {path}\n")
 
 # method to invoke client
 def invoke_client(client: Anthropic, api_name: str, user_message: str,\
@@ -127,12 +200,18 @@ def invoke_client(client: Anthropic, api_name: str, user_message: str,\
 def run_static_prompt(client: Anthropic, api_name: str, test_case: dict | None = None, user_message: str | None = None):
     
     """Merges the prompt and test case input, then returns the result"""
-    
+
+    # python solutions are called by name when tested, so tell the model what to call it
+    function_hint = f'The function must be named {test_case["function"]}.' if test_case.get("function") else ""
+
     prompt = f"""
 
     Please solve the following task:
 
     {test_case["task"]}
+
+    Respond with only {test_case["format"]} and nothing else. Do not add explanation or commentary.
+    {function_hint}
     
     """
 
@@ -145,9 +224,15 @@ def run_test_case(client: Anthropic, api_name: str, test_case: dict | None = Non
     """Calls run_prompt, then grades the result"""
     output = run_static_prompt(client, api_name, test_case, user_message)
 
+    # strip markdown fences so formatting does not skew syntax checks, tests or the model grade
+    clean_output = strip_fences(output)
+
     # grade the output
-    output_graded = grade_output(client, api_name, test_case, output)
-    
+    output_graded = grade_output(client, api_name, test_case, clean_output)
+
+    # run the entry's test cases against the solution (None when the entry has none)
+    test_run = run_tests(clean_output, test_case)
+
     return {
         "output": output,
         "test_case": test_case,
@@ -155,6 +240,12 @@ def run_test_case(client: Anthropic, api_name: str, test_case: dict | None = Non
         "strengths": output_graded["strengths"],
         "weaknesses": output_graded["weaknesses"],
         "reasoning": output_graded["reasoning"],
+        "syntax_score": grade_syntax(clean_output, test_case),
+        "test_score": test_run["score"] if test_run else None,
+        "tests_passed": test_run["passed"] if test_run else None,
+        "tests_total": test_run["total"] if test_run else None,
+        "test_details": test_run["details"] if test_run else None,
+        "test_error": test_run["error"] if test_run else None,
     }
 
 # method to leverage model for grading
@@ -162,16 +253,23 @@ def grade_output(client: Anthropic, api_name: str, test_case: dict | None = None
     
      # Create evaluation prompt
     eval_prompt = f"""
-        You are an expert code reviewer. Evaluate this AI-generated solution.
+        You are an expert reviewer of {test_case["format"]}. Evaluate this AI-generated solution.
         
         Task: {test_case["task"]}
+        Required format: {test_case["format"]} only, with no explanation or commentary
         Solution: {output}
+
+        Check that the solution is correct and that it is written only in the required format.
         
         Provide your evaluation as a structured JSON object with:
         - "strengths": An array of 1-3 key strengths
         - "weaknesses": An array of 1-3 key areas for improvement  
         - "reasoning": A concise explanation of your assessment
         - "score": A number between 1-10
+        
+        Guidelines:
+        - Respond only with Python, JSON, or a plain Regex
+        - Do not add any comments or commentary or explanation
     """
 
     # invoke the client to grade the output
@@ -220,15 +318,150 @@ def run_eval(client: Anthropic, api_name: str, dataset: str, user_message: str |
         # record the case; an ungraded case keeps score None and is excluded from the average
         if result is None:
             print(f"\nGiving up on test case after {MAX_ATTEMPTS} attempts: {test_case['task'][:60]}")
-            result = {"output": None, "test_case": test_case, "score": None}
+            result = {"output": None, "test_case": test_case, "score": None, "syntax_score": None, "test_score": None}
         results.append(result)
 
     # define the average score over graded cases
     scores = [r["score"] for r in results if r["score"] is not None]
-    average_score = sum(scores) / len(scores) if scores else None
+    average_score_task = sum(scores) / len(scores) if scores else None
 
-    # print the average score
-    print(f"\nAverage score: {average_score} ({len(scores)}/{len(results)} cases graded)")
+    # define the average syntax score over graded cases
+    syntax_scores = [r["syntax_score"] for r in results if r["syntax_score"] is not None]
+    average_syntax_score = sum(syntax_scores) / len(syntax_scores) if syntax_scores else None
+
+    # weight average task and syntax scores (None when nothing was graded)
+    average_score = (average_score_task + average_syntax_score) / 2 if scores and syntax_scores else None
+
+    # print the weighted average score
+    print(f"\nWeighted average score: {average_score} ({len(scores)}/{len(results)} cases graded)")
+
+    # average the functional test scores separately; only python and regex cases have tests
+    test_scores = [r["test_score"] for r in results if r.get("test_score") is not None]
+    if test_scores:
+        print(f"Test case score: {sum(test_scores) / len(test_scores):.1f} ({len(test_scores)} cases with tests)")
 
     # return the results
     return results
+
+# method to validate JSON
+def validate_json(text):
+    try:
+        json.loads(text.strip())
+        return 10
+    except json.JSONDecodeError:
+        return 0
+
+# method to validate Python
+def validate_python(text):
+    try:
+        ast.parse(text.strip())
+        return 10
+    except SyntaxError:
+        return 0
+
+# method to validate Regex
+def validate_regex(text):
+    try:
+        re.compile(text.strip())
+        return 10
+    except re.error:
+        return 0
+
+# method to grade the syntax of the output
+def grade_syntax(output, test_case):
+    """Grades the syntax of the output"""
+    if test_case["format"] == "json":
+        return validate_json(output)
+    if test_case["format"] == "python":
+        return validate_python(output)
+    return validate_regex(output)
+
+# method to remove markdown code fences (or wrapping backticks) around a model reply
+def strip_fences(text: str | None) -> str:
+    if not text:
+        return ""
+    text = text.strip()
+
+    # a fenced block: drop the opening fence line (with optional language) and the closing fence
+    fenced = re.fullmatch(r"```[^\n`]*\n(.*?)\n?```", text, flags=re.DOTALL)
+    if fenced:
+        return fenced.group(1).strip()
+
+    # a single-line value wrapped in backticks, e.g. a regex
+    inline = re.fullmatch(r"`([^`\n]+)`", text)
+    if inline:
+        return inline.group(1).strip()
+
+    return text
+
+# script run in a separate process: loads a solution and checks it against the test cases
+TEST_HARNESS = r"""
+import contextlib, io, json, re, sys
+
+payload = json.load(sys.stdin)
+results = []
+
+if payload["format"] == "python":
+    namespace = {"__name__": "solution"}
+    # silence anything the solution prints so only the results reach stdout
+    with contextlib.redirect_stdout(io.StringIO()):
+        exec(compile(payload["code"], "<solution>", "exec"), namespace)
+    function = namespace[payload["function"]]
+    for test in payload["tests"]:
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                got = function(*test["args"])
+            results.append({"ok": got == test["expected"], "got": repr(got)})
+        except Exception as e:
+            results.append({"ok": False, "got": type(e).__name__ + ": " + str(e)})
+else:
+    pattern = re.compile(payload["code"])
+    for test in payload["tests"]:
+        matched = pattern.fullmatch(test["input"]) is not None
+        results.append({"ok": matched == test["match"], "got": matched})
+
+print(json.dumps(results))
+"""
+
+# method to run an entry's test cases against a solution
+def run_tests(code: str, test_case: dict):
+    """Returns None if the entry has no tests, else {"score", "passed", "total", "details", "error"}"""
+    tests = test_case.get("tests")
+    if test_case["format"] not in ("python", "regex") or not tests:
+        return None
+
+    payload = {
+        "format": test_case["format"],
+        "code": code,
+        "function": test_case.get("function"),
+        "tests": tests,
+    }
+
+    def failed(error: str):
+        return {"score": 0.0, "passed": 0, "total": len(tests), "details": [], "error": error}
+
+    # run in a separate isolated interpreter in a scratch directory with a timeout
+    # (this limits runaway code but is not a security sandbox)
+    with tempfile.TemporaryDirectory() as scratch:
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-I", "-c", TEST_HARNESS],
+                input=json.dumps(payload), capture_output=True, text=True,
+                timeout=TEST_TIMEOUT_SECONDS, cwd=scratch, env={},
+            )
+        except subprocess.TimeoutExpired:
+            return failed(f"timed out after {TEST_TIMEOUT_SECONDS}s")
+
+    if proc.returncode != 0:
+        lines = proc.stderr.strip().splitlines()
+        return failed(lines[-1] if lines else "solution failed to load")
+
+    try:
+        outcomes = json.loads(proc.stdout.strip().splitlines()[-1])
+    except (json.JSONDecodeError, IndexError):
+        return failed("could not read test results")
+
+    passed = sum(1 for o in outcomes if o["ok"])
+    details = [{"test": t, "ok": o["ok"], "got": o["got"]} for t, o in zip(tests, outcomes)]
+    return {"score": round(10 * passed / len(tests), 1), "passed": passed, "total": len(tests),
+            "details": details, "error": None}

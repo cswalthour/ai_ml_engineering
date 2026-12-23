@@ -60,7 +60,7 @@ def run_prompt_evals(api_name: str, prompt: str | None = None):
         output = run_eval(client, api_name, DATASET_PATH, user_message)
         
         # print the output
-        print(json.dumps(output, indent=2))
+        # print(json.dumps(output, indent=2))
 
         print()
 
