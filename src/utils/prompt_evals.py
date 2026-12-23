@@ -73,7 +73,8 @@ def generate_dataset(client: Anthropic, api_name: str, path: Path = DATASET_PATH
 
 # method to invoke client
 def invoke_client(client: Anthropic, api_name: str, user_message: str,\
-     temp: float | None = None, stop_seq: list[str] | None = None):
+     temp: float | None = None, stop_seq: list[str] | None = None,
+     detect_persona_in_message: bool = True):
 
     # load the api config
     api_config = get_api(API_CONFIG_PATH, f"{api_name}")
@@ -84,8 +85,9 @@ def invoke_client(client: Anthropic, api_name: str, user_message: str,\
     # add the user message to the conversation
     add_message(conversation, user_message)
 
-    # build system parameter from the persona (if any)
-    system_parameter = build_system_parameter(detect_persona(user_message))
+    # build system parameter from the persona (if any); skipped for internal prompts such as
+    # grading, whose text includes model output that could contain persona phrases
+    system_parameter = build_system_parameter(detect_persona(user_message)) if detect_persona_in_message else []
 
     # extract certain api components to be persisted as params for the client
     additional_params = {
@@ -139,15 +141,38 @@ def run_test_case(client: Anthropic, api_name: str, test_case: dict | None = Non
 
     """Calls run_prompt, then grades the result"""
     output = run_static_prompt(client, api_name, test_case, user_message)
-    
-    # TODO - Grading
-    score = 10
+
+    # grade the output
+    output_graded = grade_output(client, api_name, test_case, output)
     
     return {
         "output": output,
         "test_case": test_case,
-        "score": score
+        "score": output_graded["score"],
+        "strengths": output_graded["strengths"],
+        "weaknesses": output_graded["weaknesses"],
+        "reasoning": output_graded["reasoning"],
     }
+
+# method to leverage model for grading
+def grade_output(client: Anthropic, api_name: str, test_case: dict | None = None, output: str | None = None):
+    
+     # Create evaluation prompt
+    eval_prompt = f"""
+        You are an expert code reviewer. Evaluate this AI-generated solution.
+        
+        Task: {test_case["task"]}
+        Solution: {output}
+        
+        Provide your evaluation as a structured JSON object with:
+        - "strengths": An array of 1-3 key strengths
+        - "weaknesses": An array of 1-3 key areas for improvement  
+        - "reasoning": A concise explanation of your assessment
+        - "score": A number between 1-10
+    """
+
+    # invoke the client to grade the output
+    return invoke_client(client, api_name, eval_prompt, detect_persona_in_message=False)
 
 # method to run evaluation
 def run_eval(client: Anthropic, api_name: str, dataset: str, user_message: str | None = None):
@@ -157,5 +182,21 @@ def run_eval(client: Anthropic, api_name: str, dataset: str, user_message: str |
     with open(dataset, 'r') as f:
         dataset = json.load(f)
 
-    # run the evaluation for each test case
-    return [run_test_case(client, api_name, test_case, user_message) for test_case in dataset]
+    # while loop to run the evaluation for each test case
+    while True:
+
+        # run the evaluation for each test case that will store in results
+        results = [run_test_case(client, api_name, test_case, user_message) for test_case in dataset]
+
+        # check if the results are all valid (score is not None and score is greater than 0 and less than or equal to 10)
+        if all(result["score"] is not None and result["score"] > 0 and result["score"] <= 10 for result in results):
+            break
+
+    # define the average score
+    average_score = sum(result["score"] for result in results) / len(results)
+
+    # print the average score
+    print(f"Average score: {average_score}")
+
+    # return the results
+    return results

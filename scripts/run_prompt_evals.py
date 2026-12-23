@@ -12,6 +12,9 @@ from utils.prompt_evals import generate_dataset, dataset_is_valid, run_eval
 # define path to api config
 API_CONFIG_PATH = "src/config/api_config.yml"
 
+# define path to structured data config
+STR_DATA_CONFIG_PATH = "src/config/str_data.yml"
+
 # define path to dataset
 DATASET_PATH = "src/data/dataset.json"
 

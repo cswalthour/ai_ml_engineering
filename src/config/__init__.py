@@ -39,11 +39,11 @@ def get_api(api_config_path: str, api_name: str):
     return {**api_dict, 'key': api_key}
 
 # method to load persona templates from persona.yml file
-def load_persona_templates(persona_config_path: str, persona_name: str):
+def load_persona_templates(str_data_config_path: str, persona_name: str):
     
-    # load persona templates from persona.yml file
-    with open(persona_config_path, 'r') as file:
-        persona_templates = yaml.safe_load(file)
+    # load structured data from str_data.yml file
+    with open(str_data_config_path, 'r') as file:
+        str_data = yaml.safe_load(file)
 
-    # return persona template for the given persona name
-    return persona_templates["persona_templates"][persona_name]
+    # return structured data for the given structured data name
+    return str_data["persona_templates"][persona_name]

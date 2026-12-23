@@ -2,10 +2,11 @@
 import re
 
 # load custom modules
-from config import load_persona_templates
+from pathlib import Path
+from config import load_config_section
 
 # load structured data config path
-STRUCTURED_DATA_CONFIG_PATH = "config/str_data.yml"
+STRUCTURED_DATA_CONFIG_PATH = str(Path(__file__).resolve().parents[2] / "config" / "str_data.yml")
 
 ## 1. **Message Reception & Parsing**
 def process_user_message(user_message: str):
@@ -65,7 +66,7 @@ def map_persona_to_system_prompt(persona_type: str) -> str:
     persona_lower = persona_type.lower()
 
     # load persona templates from persona.yml file into a dictionary
-    persona_templates = load_persona_templates(STRUCTURED_DATA_CONFIG_PATH, "persona_templates")
+    persona_templates = load_config_section(STRUCTURED_DATA_CONFIG_PATH, "persona_templates")
     
     # Check for predefined templates
     for key, template in persona_templates.items():
