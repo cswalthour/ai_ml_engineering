@@ -6,7 +6,7 @@ import argparse
 
 # load custom modules from src directory
 from config import get_api
-from utils.claude import claude_execute, generate_dataset
+from utils.claude import claude_execute
 
 # define api config path
 API_CONFIG_YML_PATH = "src/config/api_config.yml"

@@ -11,9 +11,6 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 
-# datasets
-datasets/
-
 # local MCP server config (env-specific)
 .mcp.json
 
