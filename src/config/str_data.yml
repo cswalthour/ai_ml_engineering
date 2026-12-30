@@ -14,3 +14,12 @@ structured_data_types:
   prefill: "prefill"
   conversation: "conversation"
   user_message: "user_message"
+
+# Evaluation datasets for prompt engineering
+daily_meal_plan:
+  task_description: "Write a compact, concise 1 day meal plan for a single athlete."
+  prompt_input_specs:
+    - height: "Athlete's height in cm"
+    - weight: "Athlete's weight in kg"
+    - goal: "Athlete's goal"
+    - restrictions: "Dietary restrictions of the athlete"
